@@ -1,0 +1,10 @@
+[build]
+target = "thumbv6m-none-eabi"
+
+[target.thumbv6m-none-eabi]
+# J1 has no NRST pin: if the probe cannot attach, hold SW1 (NRST) while starting.
+runner = "probe-rs run --chip STM32F072CB"
+rustflags = ["-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
+
+[env]
+DEFMT_LOG = "info"
