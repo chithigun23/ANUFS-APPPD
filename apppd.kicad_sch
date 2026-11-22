@@ -15264,7 +15264,7 @@
 				)
 			)
 		)
-		(property "Value" "1k"
+		(property "Value" "3.3k"
 			(at 270.51 66.04 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -27102,7 +27102,7 @@
 				)
 			)
 		)
-		(property "Value" "1k"
+		(property "Value" "3.3k"
 			(at 270.51 27.94 90)
 			(show_name no)
 			(do_not_autoplace no)
