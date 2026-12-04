@@ -12,3 +12,7 @@ pub mod config;
 pub mod led;
 pub mod monitor;
 pub mod sensor;
+
+/// Kani proofs: `cargo kani` (see README, "Formal verification").
+#[cfg(kani)]
+mod proofs;

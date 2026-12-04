@@ -53,4 +53,18 @@ mod tests {
         let absurd = vdda_mv(1, 1_500).unwrap();
         let _ = sensor_mv(4_095, absurd);
     }
+
+    /// Every raw count at every VDDA in the trusted window: a higher count
+    /// never gives a lower voltage. Exhaustive, so a proof for this domain.
+    #[test]
+    fn sensor_mv_monotonic_exhaustive() {
+        for vdda in VDDA_MIN_MV..=VDDA_MAX_MV {
+            let mut prev = 0;
+            for raw in 0..=ADC_FULL_SCALE as u16 {
+                let mv = sensor_mv(raw, vdda);
+                assert!(mv >= prev, "raw {raw} vdda {vdda}");
+                prev = mv;
+            }
+        }
+    }
 }

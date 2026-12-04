@@ -20,7 +20,35 @@ use embassy_stm32::{bind_interrupts, pac, Config};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Ticker};
-use {defmt_rtt as _, panic_probe as _};
+use defmt_rtt as _;
+
+/// True for the race image (`--features race`).
+const RACE_BUILD: bool = cfg!(feature = "race");
+
+#[cfg(feature = "race")]
+const _: () = assert!(
+    cfg::RACE_CONFIG_CONFIRMED,
+    "race build refused: measure every MEASURE value in apppd-core/src/config.rs, pass RACE-SIGNOFF.md, then set RACE_CONFIG_CONFIRMED = true"
+);
+
+const BUILD: can_msg::Build = can_msg::Build {
+    version: [
+        parse_u8(env!("CARGO_PKG_VERSION_MAJOR")),
+        parse_u8(env!("CARGO_PKG_VERSION_MINOR")),
+    ],
+    race: RACE_BUILD,
+};
+
+const fn parse_u8(s: &str) -> u8 {
+    let b = s.as_bytes();
+    let mut v: u8 = 0;
+    let mut i = 0;
+    while i < b.len() {
+        v = v * 10 + (b[i] - b'0');
+        i += 1;
+    }
+    v
+}
 
 bind_interrupts!(struct Irqs {
     ADC1_COMP => adc::InterruptHandler<ADC1>;
@@ -57,13 +85,54 @@ static CAN_OUT: Signal<CriticalSectionRawMutex, Snapshot> = Signal::new();
 /// the real timeout. `embassy_stm32::init` only enables GPIO clocks, it does
 /// not reset the ports, so PB10 stays high through it.
 fn early_fail_safe() {
+    force_etb_kill();
+    pac::IWDG.kr().write(|w| w.set_key(pac::iwdg::vals::Key::START));
+}
+
+/// Drive PB10 high (ETB kill) straight through the registers. Safe to call
+/// from any context, including fault handlers and before `init`.
+fn force_etb_kill() {
     use pac::gpio::vals::Moder;
-    use pac::iwdg::vals::Key;
     pac::RCC.ahbenr().modify(|w| w.set_gpioben(true));
     let _ = pac::RCC.ahbenr().read(); // let the clock come up before touching GPIOB
     pac::GPIOB.bsrr().write(|w| w.set_bs(10, true));
     pac::GPIOB.moder().modify(|w| w.set_moder(10, Moder::OUTPUT));
-    pac::IWDG.kr().write(|w| w.set_key(Key::START));
+}
+
+/// Fail-safe stop: ETB kill on, then spin until the watchdog resets the chip
+/// (at most `WATCHDOG_TIMEOUT_US`). The reset then starts in `EtbCut` with the
+/// usual 1 s close-or-ignition-kill rule.
+fn fail_safe_halt() -> ! {
+    cortex_m::interrupt::disable();
+    force_etb_kill();
+    loop {
+        cortex_m::asm::nop();
+    }
+}
+
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static PANICKED: AtomicBool = AtomicBool::new(false);
+    // Kill first, log second: logging can itself fail.
+    cortex_m::interrupt::disable();
+    force_etb_kill();
+    if !PANICKED.load(Ordering::Relaxed) {
+        PANICKED.store(true, Ordering::Relaxed);
+        defmt::error!("panic: {}", defmt::Display2Format(info));
+    }
+    fail_safe_halt()
+}
+
+#[cortex_m_rt::exception]
+unsafe fn HardFault(_frame: &cortex_m_rt::ExceptionFrame) -> ! {
+    fail_safe_halt()
+}
+
+/// Any interrupt without a handler.
+#[cortex_m_rt::exception]
+unsafe fn DefaultHandler(_irqn: i16) -> ! {
+    fail_safe_halt()
 }
 
 #[embassy_executor::main]
@@ -125,7 +194,13 @@ async fn main(spawner: Spawner) {
     let mut next_can_ms = last_ms;
     let mut next_log_ms = last_ms;
 
-    defmt::info!("APPPD firmware started, VREFINT_CAL={}", vrefint_cal);
+    defmt::info!(
+        "APPPD firmware {}.{} race={} started, VREFINT_CAL={}",
+        BUILD.version[0],
+        BUILD.version[1],
+        BUILD.race,
+        vrefint_cal
+    );
 
     loop {
         ticker.next().await;
@@ -204,7 +279,7 @@ async fn can_task(mut can: Can<'static>) {
         send(
             &mut can,
             can_msg::STATE_OFFSET,
-            &can_msg::state(&s.report, counter, s.can_fault_pin, s.watchdog_reset, s.vdda_mv),
+            &can_msg::state(&s.report, counter, s.can_fault_pin, s.watchdog_reset, s.vdda_mv, BUILD),
         );
         if counter % raw_every == 0 {
             send(&mut can, can_msg::RAW_OFFSET, &can_msg::raw(s.sensor_mv));

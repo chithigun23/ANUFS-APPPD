@@ -8,6 +8,12 @@
 use crate::monitor::Params;
 use crate::sensor::SensorCal;
 
+/// Race gate. `cargo build --release --features race` refuses to build while
+/// this is `false`. Set it to `true` only after every MEASURE value below has
+/// been measured on the car, CAN bit rate and IDs are agreed, and the bench
+/// sign-off in `RACE-SIGNOFF.md` has passed with this exact file.
+pub const RACE_CONFIG_CONFIRMED: bool = false;
+
 /// Control loop period. Every sensor is sampled once per loop.
 pub const LOOP_PERIOD_MS: u64 = 1;
 
@@ -31,18 +37,26 @@ pub const VDDA_MAX_MV: u32 = 3_600;
 // The 150k pull-down on each input makes an open circuit read 0 V, which is
 // below every band (T.4.2.10 / IC.4.4.8 pull-down requirement).
 //
-// T.4.2.3: the two APPS must have different transfer functions and differ by
-// at least 10 % of output above 10 % travel. The placeholders below do; check
-// the real sensors do too.
+// ESTIMATES. Travel voltages taken from the 2025 Arduino plausibility monitor
+// (github.com/s0Appy/Throttle-Position-Plausibility-System, labelled there
+// "voltages from ECU"): every sensor 0.5 V to 4.5 V, the second of each pair
+// inverted. They are round numbers, not measurements. Bands add 200 mV each
+// side so a sensor that really sits at 0.5 V does not trip.
+//
+// T.4.2.3 (2026): above 10 % pedal travel each APPS output must differ by at
+// least 10 % from the other, and "opposite slope sensors that do not meet this
+// requirement will not be permitted". The mirror-image APPS pair below crosses
+// at 50 % travel (both 2.5 V), so if the real pedal is like this it fails
+// tech inspection. Check the real pedal sensors.
 
-/// APPS1 on `J2` pin 5 -> `PA0`. MEASURE.
-pub const APPS1: SensorCal = SensorCal { zero_mv: 700, full_mv: 4_300, min_mv: 500, max_mv: 4_500 };
-/// APPS2 on `J2` pin 6 -> `PA1`. MEASURE.
-pub const APPS2: SensorCal = SensorCal { zero_mv: 600, full_mv: 2_400, min_mv: 450, max_mv: 2_600 };
-/// TPS1 on `J2` pin 7 -> `PA2`. MEASURE.
-pub const TPS1: SensorCal = SensorCal { zero_mv: 600, full_mv: 4_400, min_mv: 450, max_mv: 4_550 };
-/// TPS2 on `J2` pin 8 -> `PA3`. MEASURE.
-pub const TPS2: SensorCal = SensorCal { zero_mv: 4_400, full_mv: 600, min_mv: 450, max_mv: 4_550 };
+/// APPS1 (main) on `J2` pin 5 -> `PA0`. Estimate, MEASURE.
+pub const APPS1: SensorCal = SensorCal { zero_mv: 500, full_mv: 4_500, min_mv: 300, max_mv: 4_700 };
+/// APPS2 (track, inverted) on `J2` pin 6 -> `PA1`. Estimate, MEASURE.
+pub const APPS2: SensorCal = SensorCal { zero_mv: 4_500, full_mv: 500, min_mv: 300, max_mv: 4_700 };
+/// TPS1 (main) on `J2` pin 7 -> `PA2`. Estimate, MEASURE.
+pub const TPS1: SensorCal = SensorCal { zero_mv: 500, full_mv: 4_500, min_mv: 300, max_mv: 4_700 };
+/// TPS2 (track, inverted) on `J2` pin 8 -> `PA3`. Estimate, MEASURE.
+pub const TPS2: SensorCal = SensorCal { zero_mv: 4_500, full_mv: 500, min_mv: 300, max_mv: 4_700 };
 
 // ------------------------------------------------------------ plausibility --
 
@@ -70,16 +84,17 @@ pub const TARGET_CHECK_ENABLED: bool = true;
 pub const TARGET_TOLERANCE_PERMILLE: u16 = 100;
 pub const TARGET_TIME_MS: u32 = 1_000;
 /// (pedal permille, throttle permille), ascending pedal. MEASURE from the ECU
-/// calibration. Default is 1:1.
+/// calibration. 1:1 for now, the same assumption as the 2025 Arduino monitor.
 pub const PEDAL_TO_THROTTLE_MAP: &[(u16, u16)] = &[(0, 0), (1_000, 1_000)];
 
 /// IC.4.7.1b / IC.4.7.2b: after the electronic throttle is shut down the
 /// throttle has 1 s to close, otherwise the ignition is shut down too.
 pub const THROTTLE_CLOSE_TIME_MS: u32 = 1_000;
 /// Throttle at or below this is "at or below the unpowered default position"
-/// (IC.4.7.3). Compared against the higher of the two TPS readings. MEASURE
-/// the unpowered rest position and add a small margin.
-pub const THROTTLE_DEFAULT_MAX_PERMILLE: u16 = 50;
+/// (IC.4.7.3). Compared against the higher of the two TPS readings. Estimate:
+/// 10 %, the recovery threshold in the 2025 Arduino monitor. MEASURE the
+/// unpowered rest position (ETB unplugged) and add a small margin.
+pub const THROTTLE_DEFAULT_MAX_PERMILLE: u16 = 100;
 /// The throttle counts as closed for the 1 s escalation only after reading
 /// closed continuously for this long, so a throttle bouncing around the
 /// threshold cannot keep postponing the ignition kill.

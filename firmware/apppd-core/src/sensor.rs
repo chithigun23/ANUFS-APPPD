@@ -56,7 +56,9 @@ pub fn pair(a: Option<u16>, b: Option<u16>, tolerance: u16) -> Pair {
         if x.abs_diff(y) > tolerance {
             p.disagree = true;
         } else {
-            p.value = Some((x + y) / 2);
+            // Widened: `x + y` overflows u16 for travels above 32767 (found
+            // by Kani; travels are 0..=1000 in practice).
+            p.value = Some(((u32::from(x) + u32::from(y)) / 2) as u16);
         }
     }
     p
@@ -77,8 +79,10 @@ pub fn interpolate(table: &[(u16, u16)], x: u16) -> u16 {
     for w in table.windows(2) {
         let ((x0, y0), (x1, y1)) = (w[0], w[1]);
         if x >= x0 && x <= x1 {
-            let span = i32::from(x1) - i32::from(x0);
-            let y = i32::from(y0) + (i32::from(y1) - i32::from(y0)) * (i32::from(x) - i32::from(x0)) / span;
+            // 64-bit: (y1 - y0) * (x - x0) can reach 65535^2, past i32::MAX.
+            // `span` is never 0 here (proved by Kani, `interpolate_*`).
+            let span = i64::from(x1) - i64::from(x0);
+            let y = i64::from(y0) + (i64::from(y1) - i64::from(y0)) * (i64::from(x) - i64::from(x0)) / span;
             return y as u16;
         }
     }
@@ -122,6 +126,29 @@ mod tests {
         assert!(p.disagree && p.value.is_none());
         let p = pair(None, Some(500), 100);
         assert!(p.a_out_of_range && p.implausible() && p.value.is_none());
+    }
+
+    /// Every 3-point table with coordinates 0..=6, in any order (duplicates
+    /// and descending included), at every x 0..=7: never panics, and for
+    /// ascending tables the result stays within the table's y range.
+    #[test]
+    fn interpolation_exhaustive_small_tables() {
+        let r = 0..=6u16;
+        for x0 in r.clone() { for y0 in r.clone() { for x1 in r.clone() {
+        for y1 in r.clone() { for x2 in r.clone() { for y2 in r.clone() {
+            let t = [(x0, y0), (x1, y1), (x2, y2)];
+            for n in 0..=3 {
+                let table = &t[..n];
+                for x in 0..=7 {
+                    let y = interpolate(table, x);
+                    if n > 0 && table.windows(2).all(|w| w[0].0 < w[1].0) {
+                        let lo = table.iter().map(|e| e.1).min().unwrap();
+                        let hi = table.iter().map(|e| e.1).max().unwrap();
+                        assert!(y >= lo && y <= hi, "{table:?} {x}");
+                    }
+                }
+            }
+        }}}}}}
     }
 
     #[test]

@@ -21,7 +21,7 @@ use crate::sensor::{interpolate, pair, Pair, SensorCal};
 
 /// Longest step credited to the recovery timer, so a stalled loop cannot
 /// count unobserved time as healthy.
-const MAX_RECOVERY_STEP_MS: u32 = 2;
+pub(crate) const MAX_RECOVERY_STEP_MS: u32 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
@@ -103,15 +103,15 @@ pub struct Report {
 
 /// Time since a condition was first seen, continuously true. Restarts at 0.
 #[derive(Clone, Copy, Debug, Default)]
-struct Persist {
-    on: bool,
-    ms: u32,
+pub(crate) struct Persist {
+    pub(crate) on: bool,
+    pub(crate) ms: u32,
 }
 
 impl Persist {
-    const OFF: Self = Self { on: false, ms: 0 };
+    pub(crate) const OFF: Self = Self { on: false, ms: 0 };
 
-    fn update(&mut self, cond: bool, dt_ms: u32) -> u32 {
+    pub(crate) fn update(&mut self, cond: bool, dt_ms: u32) -> u32 {
         match (cond, self.on) {
             (false, _) => *self = Self::OFF,
             (true, false) => *self = Self { on: true, ms: 0 },
@@ -120,21 +120,21 @@ impl Persist {
         self.ms
     }
 
-    fn at_least(&self, ms: u32) -> bool {
+    pub(crate) fn at_least(&self, ms: u32) -> bool {
         self.on && self.ms >= ms
     }
 }
 
 pub struct Monitor {
-    p: Params,
-    state: State,
-    apps: Persist,
-    tps: Persist,
-    target: Persist,
-    closed: Persist,
-    open: Persist,
-    healthy: Persist,
-    tripped: u16,
+    pub(crate) p: Params,
+    pub(crate) state: State,
+    pub(crate) apps: Persist,
+    pub(crate) tps: Persist,
+    pub(crate) target: Persist,
+    pub(crate) closed: Persist,
+    pub(crate) open: Persist,
+    pub(crate) healthy: Persist,
+    pub(crate) tripped: u16,
 }
 
 impl Monitor {
@@ -439,10 +439,11 @@ mod tests {
         let mut i = at(500, 500);
         i.apps2_mv = 5_000;
         run(&mut m, &i, over(PARAMS.implausibility_ms));
-        // TPS1 says 0 %, TPS2 says 9 %: the mean (4.5 %) would pass as
-        // closed, the higher reading must not.
-        i.tps1_mv = mv(PARAMS.tps1, 0);
-        i.tps2_mv = mv(PARAMS.tps2, 90);
+        // TPS1 just below "closed", TPS2 just above, within pair tolerance:
+        // the mean would pass as closed, the higher reading must not.
+        let d = u32::from(PARAMS.throttle_default_max);
+        i.tps1_mv = mv(PARAMS.tps1, d - 40);
+        i.tps2_mv = mv(PARAMS.tps2, d + 40);
         let r = run(&mut m, &i, over(PARAMS.close_ms));
         assert_eq!(r.state, State::IgnCut);
     }
@@ -454,7 +455,8 @@ mod tests {
         i.apps2_mv = 5_000;
         run(&mut m, &i, over(PARAMS.implausibility_ms));
         let closed = Inputs { tps1_mv: mv(PARAMS.tps1, 0), tps2_mv: mv(PARAMS.tps2, 0), ..i };
-        let open = Inputs { tps1_mv: mv(PARAMS.tps1, 80), tps2_mv: mv(PARAMS.tps2, 80), ..i };
+        let o = u32::from(PARAMS.throttle_default_max) + 30;
+        let open = Inputs { tps1_mv: mv(PARAMS.tps1, o), tps2_mv: mv(PARAMS.tps2, o), ..i };
         for _ in 0..30 {
             run(&mut m, &closed, PARAMS.closed_confirm_ms / 2);
             run(&mut m, &open, 5);

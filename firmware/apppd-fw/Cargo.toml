@@ -1,6 +1,6 @@
 [package]
 name = "apppd-fw"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 publish = false
 
@@ -14,7 +14,12 @@ cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7.7"
 defmt = "1"
 defmt-rtt = "1"
-panic-probe = { version = "1", features = ["print-defmt"] }
+
+[features]
+# Race image. Refuses to build until `RACE_CONFIG_CONFIRMED` is true in
+# apppd-core/src/config.rs. RTT logging never blocks, so a debug probe that
+# attached and then disconnected cannot stall the control loop.
+race = ["defmt-rtt/disable-blocking-mode"]
 
 [profile.release]
 opt-level = "s"

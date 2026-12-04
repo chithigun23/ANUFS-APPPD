@@ -19,7 +19,27 @@ cargo run --release
 
 `cargo run` flashes over SWD on `J1` with `probe-rs` and streams `defmt` logs. `J1` has no NRST pin, so if the probe cannot attach, hold `SW1` while starting. The USB DFU fallback (hold `SW2` BOOT0, tap `SW1`) needs a `.bin`; make it with `cargo objcopy` or the `arm-none-eabi-objcopy` that ships with STM32CubeIDE.
 
+### Race image
+
+The race image is the same code built with `--features race`. It differs in two ways: it refuses to build until `RACE_CONFIG_CONFIRMED = true` in `apppd-core/src/config.rs`, and RTT logging never blocks (a probe that attached and then disconnected could otherwise stall the loop and trip the watchdog). It reports itself on CAN (base+1 byte 1 bit 3, version in bytes 6-7).
+
+Only set `RACE_CONFIG_CONFIRMED` after `RACE-SIGNOFF.md` has passed. Then:
+
+```
+cd apppd-fw
+cargo build --release --features race
+probe-rs download --chip STM32F072CB target/thumbv6m-none-eabi/release/apppd-fw
+probe-rs verify --chip STM32F072CB target/thumbv6m-none-eabi/release/apppd-fw
+probe-rs reset --chip STM32F072CB
+```
+
+Unplug the probe and power-cycle before driving.
+
 **Bench safety:** high on `PB10`/`PB11` pulls `ETB_IN`/`IGN_IN` to GND. Bench test with `J2` unplugged or on a dummy harness, never on the car first.
+
+## Formal verification
+
+`apppd-core` is checked with the Kani model checker (`apppd-core/src/proofs.rs`, run `cargo kani` in WSL or Linux). The kill state machine is proved by induction for any input, any time step and runs of any length. Results, what is and is not covered: `FORMAL-VERIFICATION.md`. Re-run after any change to `config.rs`.
 
 ## What the firmware does (FSAE 2026 rules)
 
@@ -43,6 +63,7 @@ Loop: 1 ms. Each loop reads APPS1, APPS2, TPS1, TPS2 and VREFINT, then runs `app
 - **Before clock setup** the firmware drives the ETB kill on and starts the watchdog, so a dead crystal gives an ETB kill and a reset loop, not an unsupervised throttle.
 - **Power-on reset:** starts in Init with the ETB kill on. It releases after 1 s of healthy signals. If all four sensors read near 0 V (ECU off) it waits without cutting the ignition. Any other reading that does not confirm the throttle closed cuts the ignition after 1 s, exactly as after a trip.
 - **Watchdog, software or low-power reset:** the previous state is unknown, so it starts as if just tripped (ETB kill on, ignition kill after 1 s unless the throttle is confirmed closed).
+- **Panic, hard fault or unexpected interrupt:** the handler drives the ETB kill straight away, then waits for the watchdog (50 ms), which restarts the board as above.
 - Between the reset itself and the first instructions (microseconds) both kill outputs are released by the 100k gate pull-downs. A gate pull-up on `Q2` instead would close that gap in hardware.
 
 Not handled here:
@@ -52,7 +73,7 @@ Not handled here:
 
 ## Before using it on the car
 
-Values marked MEASURE in `apppd-core/src/config.rs` are placeholders:
+Work through `RACE-SIGNOFF.md`. Values marked MEASURE in `apppd-core/src/config.rs` are placeholders:
 
 1. Each sensor's voltage at 0 % and 100 % travel, and its valid band.
 2. The throttle's unpowered rest position (`THROTTLE_DEFAULT_MAX_PERMILLE`).
@@ -62,7 +83,7 @@ Values marked MEASURE in `apppd-core/src/config.rs` are placeholders:
 
 ## CAN frames
 
-See `apppd-core/src/can_msg.rs`. Base ID + 0: pedal, throttle, active and tripped faults (10 ms). Base + 1: state, kill outputs, counter, reset cause, VDDA (10 ms). Base + 2: raw sensor mV (100 ms).
+See `apppd-core/src/can_msg.rs`. Base ID + 0: pedal, throttle, active and tripped faults (10 ms). Base + 1: state, kill outputs, race-build flag, counter, reset cause, VDDA, firmware version (10 ms). Base + 2: raw sensor mV (100 ms).
 
 ## Hardware notes found while writing this
 

@@ -26,7 +26,7 @@ version = "0.1.0"
 
 [[package]]
 name = "apppd-fw"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apppd-core",
  "cortex-m",
@@ -37,7 +37,6 @@ dependencies = [
  "embassy-stm32",
  "embassy-sync",
  "embassy-time",
- "panic-probe",
 ]
 
 [[package]]
@@ -754,16 +753,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "panic-probe"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd402d00b0fb94c5aee000029204a46884b1262e0c443f166d86d2c0747e1a1a"
-dependencies = [
- "cortex-m",
- "defmt 1.2.0",
-]
 
 [[package]]
 name = "pin-project-lite"
